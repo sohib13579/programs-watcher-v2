@@ -267,3 +267,29 @@ def test_removal_needs_two_consecutive_misses(tmp_path):
     assert stats["events"] == 0  # first miss: flap guard holds it
     stats = watcher.check_once()
     assert stats["events"] == 1  # second miss: really removed
+
+
+def test_scope_drop_guard_keeps_previous(tmp_path):
+    cfg = {"platforms": [{"name": "hackerone", **CFG}]}
+    state = w.State(tmp_path / "state.json")
+    prog_a = {"name": "A", "url": "https://hackerone.com/a?type=team",
+              "type": "rdp", "reward": "",
+              "in_scope": [f"s{i}.a.com" for i in range(10)],
+              "out_scope": [], "scope_known": True, "scope_checked_at": ""}
+    state.data["platforms"]["hackerone"] = {prog_a["url"]: dict(prog_a)}
+    watcher = w.Watcher(cfg, state, None, "111", "", "", session=None,
+                        dry_run=True)
+
+    class FakeDirect:
+        def directory(self, name):
+            return {prog_a["url"]: dict(prog_a, in_scope=[], out_scope=[],
+                                        scope_known=False)}
+
+        def scope(self, name, prog):
+            return [], [], ""  # broken fetch: empty scope
+
+    watcher.direct = FakeDirect()
+    stats = watcher.check_once()
+    assert stats["events"] == 0
+    kept = state.data["platforms"]["hackerone"][prog_a["url"]]
+    assert len(kept["in_scope"]) == 10

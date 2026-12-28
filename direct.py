@@ -79,6 +79,10 @@ class DirectFetcher:
                     slug=slug)
             pag = data.get("pagination") or {}
             if page >= int(pag.get("nb_pages") or 1):
+                total = int(pag.get("nb_results") or 0)
+                if total and len(out) != total:
+                    raise RuntimeError(
+                        f"yeswehack directory incomplete: {len(out)}/{total}")
                 return out
             page += 1
 
@@ -102,7 +106,10 @@ class DirectFetcher:
                     summary, "", p.get("accessStatus") or "",
                     brief_path=brief)
             total = int((data.get("paginationMeta") or {}).get("totalCount") or 0)
-            if not engagements or len(out) >= total:
+            if not engagements or page * 24 >= total:
+                if total and len(out) != total:
+                    raise RuntimeError(
+                        f"bugcrowd directory incomplete: {len(out)}/{total}")
                 return out
             page += 1
 

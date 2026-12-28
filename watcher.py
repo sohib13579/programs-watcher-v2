@@ -602,6 +602,13 @@ class Watcher:
 
         def refresh(prog):
             in_scope, out_scope, updated = self.direct.scope(name, prog)
+            # A scope list that suddenly empties or halves is a broken
+            # fetch, not a mass removal: keep the previous scope.
+            prev_in = prog.get("in_scope") or []
+            if prog.get("scope_known") and len(prev_in) >= 4 and \
+                    len(in_scope) < len(prev_in) * 0.5:
+                raise RuntimeError(
+                    f"suspicious scope drop {len(prev_in)} -> {len(in_scope)}")
             prog["in_scope"], prog["out_scope"] = in_scope, out_scope
             prog["scope_known"] = True
             prog["scope_checked_at"] = now_iso()
