@@ -1,0 +1,26 @@
+# Render Blueprint: free web service, no card required.
+# The watcher serves /health on $PORT; ping it every 5-10 minutes from a
+# free uptime service so the free instance does not spin down after
+# 15 idle minutes. State lives in /tmp (ephemeral): losing it only means
+# the next check re-baselines silently.
+services:
+  - type: web
+    name: programs-watcher
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_OWNER_ID
+        sync: false
+      - key: TELEGRAM_CHANNEL_ID
+        sync: false
+      - key: CHECK_INTERVAL_SECONDS
+        value: "300"
+      - key: STATE_PATH
+        value: /tmp/programs-watcher-state.json

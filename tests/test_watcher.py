@@ -1,4 +1,6 @@
+import json
 import sys
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -141,3 +143,15 @@ def test_sanity_guard_keeps_state(tmp_path, monkeypatch):
     assert "suspicious drop" in stats["errors"]["hackerone"]
     assert len(state.data["platforms"]["hackerone"]) == 100
     assert stats["events"] == 0
+
+
+def test_health_endpoint():
+    server = w.start_health_server(0)
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+            data = json.loads(resp.read())
+        assert data["status"] in ("starting", "ok", "degraded")
+        assert "checks_total" in data
+    finally:
+        server.shutdown()

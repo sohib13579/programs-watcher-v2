@@ -13,8 +13,10 @@ import html
 import json
 import os
 import sys
+import threading
 import time
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
@@ -47,6 +49,39 @@ NOTIFY_KEYS = {
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# Updated after every check; served by the health endpoint below.
+HEALTH = {"status": "starting", "last_check": None, "checks_total": 0,
+          "programs": 0, "errors": []}
+
+
+def start_health_server(port: int) -> ThreadingHTTPServer:
+    """Tiny HTTP health endpoint for hosts that expect a web service.
+
+    Render's free tier only runs web services and spins them down after
+    15 minutes without inbound traffic, so an external pinger hitting
+    /health keeps the watcher awake. Exposes no secrets or program data.
+    """
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 (http.server API)
+            if self.path.split("?")[0] not in ("/", "/health"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = json.dumps(HEALTH).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):  # keep logs clean
+            pass
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def make_session() -> requests.Session:
@@ -401,6 +436,13 @@ class Watcher:
         stats["events_total"] = int(prev.get("events_total") or 0) + stats["events"]
         self.state.data["stats"] = stats
         self.state.save()
+        HEALTH.update({
+            "status": "ok" if not stats["errors"] else "degraded",
+            "last_check": stats["at"],
+            "checks_total": stats["checks_total"],
+            "programs": sum(i["programs"] for i in stats["platforms"].values()),
+            "errors": sorted(stats["errors"]),
+        })
         return stats
 
     def status_text(self) -> str:
@@ -490,6 +532,10 @@ def main(argv=None) -> int:
         print(json.dumps(stats, ensure_ascii=False))
         return 0
 
+    port = os.environ.get("PORT")
+    if port:
+        start_health_server(int(port))
+        print(f"health endpoint on port {port} (/health)", flush=True)
     print(f"watching every {args.interval}s; commands answered between checks")
     next_check = 0.0
     while True:

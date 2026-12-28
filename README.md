@@ -61,10 +61,17 @@ silently.
 
 ## Free hosting notes
 
-- **Northflank Sandbox** (recommended free option): always-on service,
-  deploy this repo's Dockerfile, smallest compute plan is enough, attach a
-  small persistent volume mounted at `/app/data`, and set the environment
-  variables above as secrets. A payment method is required for
+- **Render free web service** (no card): use the included `render.yaml`
+  Blueprint (New → Blueprint → this repo), fill in the three Telegram
+  variables when prompted, and deploy. The watcher serves `/health` on
+  `$PORT`; ping that URL every 5–10 minutes from a free uptime service
+  (e.g. cron-job.org or UptimeRobot) so the free instance does not spin
+  down after 15 idle minutes. State is ephemeral on Render, so a restart
+  re-baselines silently.
+- **Northflank Sandbox**: always-on service, deploy this repo's
+  Dockerfile, smallest compute plan is enough, attach a small persistent
+  volume mounted at `/app/data`, and set the environment variables above
+  as secrets. A payment method with a small balance is required for
   verification even on the free plan.
 - **Oracle Cloud Always Free**: a real VM; run the Docker Compose setup.
   Signup needs a card and free capacity can be unavailable in some regions.
