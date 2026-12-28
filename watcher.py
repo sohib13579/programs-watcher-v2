@@ -616,7 +616,7 @@ class Watcher:
                 prog["updated_at"] = updated
 
         failures = 0
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=16) as pool:
             futures = {pool.submit(refresh, prog): prog for prog in todo}
             for future in futures:
                 try:
@@ -658,6 +658,9 @@ class Watcher:
             except Exception as exc:
                 stats["errors"][f"notify:{name}"] = f"{type(exc).__name__}: {exc}"[:300]
             self.state.data["platforms"][name] = new
+            # Persist per platform: a later timeout must not re-send
+            # notifications this platform already delivered.
+            self.state.save()
             stats["platforms"][name] = {"programs": len(new), "events": len(events),
                                         "baseline": not old}
             stats["events"] += len(events)
