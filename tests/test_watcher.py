@@ -236,3 +236,10 @@ def test_grouped_message_and_button():
     assert len(calls) == 1
     button = calls[0][1]["reply_markup"]["inline_keyboard"][0][0]
     assert button == {"text": "🔗 Open program page", "url": prog["url"]}
+
+
+def test_redacted_scope_collapses():
+    lines = w._detail_lines(["a.com", "█████", "███████"], 20)
+    assert lines[0].count("a.com") == 1
+    assert "2 عنصر سكوب مخفي" in lines[1]
+    assert "█" not in "".join(lines)

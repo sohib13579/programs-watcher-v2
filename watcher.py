@@ -361,6 +361,19 @@ def _cairo(iso: str) -> str:
         return str(iso or "")
 
 
+
+def _detail_lines(detail: list, max_items: int) -> list[str]:
+    """Bullet lines; platform-redacted scope (████) collapses to one note."""
+    redacted = [d for d in detail if set(str(d)) == {"█"}]
+    visible = [d for d in detail if set(str(d)) != {"█"}]
+    lines = [f"• <code>{html.escape(str(item))}</code>"
+             for item in visible[:max_items]]
+    if len(visible) > max_items:
+        lines.append(f"…و {len(visible) - max_items} عنصر تاني")
+    if redacted:
+        lines.append(f"• 🔒 {len(redacted)} عنصر سكوب مخفي من المنصة نفسها")
+    return lines
+
 def format_event(event: dict, max_items: int = 20) -> str:
     prog = event["program"]
     label = PLATFORM_LABELS.get(event["platform"], event["platform"])
@@ -381,10 +394,7 @@ def format_event(event: dict, max_items: int = 20) -> str:
     elif detail and event["kind"] != "program_changed":
         lines.append("")
     if event["kind"] != "program_changed":
-        for item in detail[:max_items]:
-            lines.append(f"• <code>{html.escape(str(item))}</code>")
-        if len(detail) > max_items:
-            lines.append(f"…و {len(detail) - max_items} عنصر تاني")
+        lines += _detail_lines(detail, max_items)
     if prog.get("reward"):
         lines += ["", f"💰 المكافأة: {html.escape(prog['reward'])}"]
     return "\n".join(lines)
@@ -412,10 +422,7 @@ def format_program_events(events: list[dict], max_items: int = 20) -> str:
         elif detail and event["kind"] != "program_changed":
             lines += ["", EVENT_TITLES[event["kind"]] + ":"]
         if event["kind"] != "program_changed":
-            for item in detail[:max_items]:
-                lines.append(f"• <code>{html.escape(str(item))}</code>")
-            if len(detail) > max_items:
-                lines.append(f"…و {len(detail) - max_items} عنصر تاني")
+            lines += _detail_lines(detail, max_items)
     if prog.get("reward"):
         lines += ["", f"💰 المكافأة: {html.escape(prog['reward'])}"]
     return "\n".join(lines)
