@@ -121,7 +121,7 @@ def test_sanity_guard_keeps_state(tmp_path, monkeypatch):
     state.data["platforms"]["hackerone"] = {
         f"https://hackerone.com/p{i}?type=team": prog(f"P{i}", f"https://hackerone.com/p{i}?type=team")
         for i in range(100)}
-    cfg = {"platforms": [{"name": "hackerone", "url": "https://example.invalid/x.json",
+    cfg = {"platforms": [{"name": "hackerone", "source": "feed", "url": "https://example.invalid/x.json",
                           **CFG}]}
     watcher = w.Watcher(cfg, state, None, "111", "", "", session=None, dry_run=True)
 
@@ -180,3 +180,31 @@ def test_parsers_arkadiyt_schema():
                              "targets": {"in_scope": [{"target": "delta.com"}],
                                          "out_of_scope": []}}])
     assert list(yw.values())[0]["type"] == "rdp"
+
+
+def test_diff_program_changed_and_scope_seed():
+    cfg = {"monitor": {"rdp": True, "vdp": True},
+           "notifications": {"program_changed": True, "new_scope": True}}
+    old = {"https://x/1": {"name": "A", "url": "https://x/1", "type": "rdp",
+                           "reward": "", "in_scope": [], "out_scope": [],
+                           "updated_at": "2026-12-01T00:00:00Z",
+                           "scope_known": False}}
+    new = {"https://x/1": dict(old["https://x/1"], in_scope=["a.com"],
+                               scope_known=True,
+                               updated_at="2026-12-02T00:00:00Z")}
+    events = w.diff_platform("yeswehack", old, new, cfg)
+    # scope seed is silent; the updated_at bump still reports
+    assert [e["kind"] for e in events] == ["program_changed"]
+
+
+def test_format_event_has_icon_and_cairo_date():
+    event = {"kind": "scope_added", "platform": "yeswehack",
+             "detail": ["new.example.com"], "at": "2026-12-28T16:00:00+00:00",
+             "program": {"name": "Acme", "url": "https://yeswehack.com/programs/acme",
+                         "type": "rdp", "reward": "50 – 5000",
+                         "in_scope": [], "out_scope": [],
+                         "updated_at": "2026-12-28T16:00:00+00:00"}}
+    text = w.format_event(event)
+    assert text.startswith("🟠 YesWeHack")
+    assert "2026-12-28 18:00 Cairo" in text
+    assert "new.example.com" in text

@@ -2,7 +2,8 @@
 """Programs Watcher: monitor bug-bounty programs and notify via Telegram.
 
 Platforms: HackerOne, Bugcrowd, Intigriti, YesWeHack.
-Data source: the public bugbounty-targets JSON feeds (config.yml).
+Data source: the platforms' own public APIs (direct.py), with the
+arkadiyt JSON feeds kept in config.yml as an alternative (source: feed).
 State: a local JSON file (no database needed).
 Secrets: environment variables only, never in config or code.
 """
@@ -17,7 +18,9 @@ import threading
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 import yaml
@@ -25,6 +28,8 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from direct import DirectFetcher  # noqa: E402
 PLATFORM_LABELS = {
     "hackerone": "HackerOne",
     "bugcrowd": "Bugcrowd",
@@ -44,7 +49,15 @@ NOTIFY_KEYS = {
     "changed_scope": {"scope_added", "scope_removed"},
     "new_type": {"type_changed"},
     "new_bounty_table": {"reward_changed"},
+    "program_changed": {"program_changed", "status_changed"},
 }
+PLATFORM_ICONS = {"hackerone": "⚫", "bugcrowd": "🟢",
+                  "intigriti": "🟣", "yeswehack": "🟠"}
+# Scope lists cost one request per program: refresh this many per check,
+# oldest first (new programs always included). Directory data is cheap
+# and refreshes fully every check.
+SCOPE_BATCH = {"hackerone": 80, "bugcrowd": 40, "intigriti": 40,
+               "yeswehack": 100}
 
 
 def now_iso() -> str:
@@ -297,14 +310,26 @@ def diff_platform(platform: str, old: dict, new: dict, cfg: dict) -> list[dict]:
         if prev is None:
             add("new_program", prog)
             continue
-        add("scope_added", prog, sorted(set(prog["in_scope"]) - set(prev["in_scope"])))
-        add("scope_removed", prog, sorted(set(prev["in_scope"]) - set(prog["in_scope"])))
-        add("out_scope_added", prog, sorted(set(prog["out_scope"]) - set(prev["out_scope"])))
-        add("out_scope_removed", prog, sorted(set(prev["out_scope"]) - set(prog["out_scope"])))
+        before = len(events)
+        # First scope fetch for a known program is a silent seed, not a
+        # flood of "scope added" for scope that was always there.
+        if prev.get("scope_known", True) and prog.get("scope_known", True):
+            add("scope_added", prog, sorted(set(prog["in_scope"]) - set(prev["in_scope"])))
+            add("scope_removed", prog, sorted(set(prev["in_scope"]) - set(prog["in_scope"])))
+            add("out_scope_added", prog, sorted(set(prog["out_scope"]) - set(prev["out_scope"])))
+            add("out_scope_removed", prog, sorted(set(prev["out_scope"]) - set(prog["out_scope"])))
         if prog["type"] != prev["type"]:
             add("type_changed", prog, [f"{prev['type']} ← {prog['type']}"])
         if prog["reward"] != prev["reward"] and prog["reward"]:
             add("reward_changed", prog, [prog["reward"]])
+        if prog.get("status") and prev.get("status") and prog["status"] != prev["status"]:
+            add("status_changed", prog, [f"{prev['status']} ← {prog['status']}"])
+        # Any other platform-side edit: updated_at moved but nothing above
+        # explains it. The owner wants even tiny updates.
+        if (len(events) == before and prog.get("updated_at")
+                and prev.get("updated_at")
+                and prog["updated_at"] != prev["updated_at"]):
+            add("program_changed", prog, [prog["updated_at"]])
     for url, prog in old.items():
         if url not in new:
             add("removed_program", prog)
@@ -321,28 +346,47 @@ EVENT_TITLES = {
     "out_scope_removed": "✅ Out of scope اتشال",
     "type_changed": "🔄 نوع البرنامج اتغير",
     "reward_changed": "💰 جدول المكافآت اتغير",
+    "status_changed": "🔁 حالة البرنامج اتغيرت",
+    "program_changed": "♻️ البرنامج اتحدث",
 }
+
+
+def _cairo(iso: str) -> str:
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return str(iso or "")
 
 
 def format_event(event: dict, max_items: int = 20) -> str:
     prog = event["program"]
     label = PLATFORM_LABELS.get(event["platform"], event["platform"])
+    icon = PLATFORM_ICONS.get(event["platform"], "👀")
     kind_label = "مدفوع (RDP)" if prog["type"] == "rdp" else "VDP"
     lines = [
-        f"{EVENT_TITLES[event['kind']]} — {html.escape(label)}",
-        f"<b>{html.escape(prog['name'])}</b> · {kind_label}",
+        f"{icon} {html.escape(label)} · {EVENT_TITLES[event['kind']]}",
+        f"📌 <b>{html.escape(prog['name'])}</b> · {kind_label}",
     ]
-    if prog.get("reward"):
-        lines.append(f"المكافأة: {html.escape(prog['reward'])}")
+    when = prog.get("updated_at") or event.get("at") or ""
+    if when:
+        lines.append(f"🕒 {_cairo(when)} Cairo")
+    lines.append(f'<a href="{html.escape(prog["url"], quote=True)}">🔗 صفحة البرنامج</a>')
     detail = event.get("detail") or []
     if event["kind"] == "new_program" and prog["in_scope"]:
         detail = prog["in_scope"]
-        lines.append("السكوب:")
-    for item in detail[:max_items]:
-        lines.append(f"• <code>{html.escape(str(item))}</code>")
-    if len(detail) > max_items:
-        lines.append(f"…و {len(detail) - max_items} عنصر تاني")
-    lines.append(f'<a href="{html.escape(prog["url"], quote=True)}">صفحة البرنامج</a>')
+        lines += ["", "🎯 السكوب:"]
+    elif detail and event["kind"] != "program_changed":
+        lines.append("")
+    if event["kind"] != "program_changed":
+        for item in detail[:max_items]:
+            lines.append(f"• <code>{html.escape(str(item))}</code>")
+        if len(detail) > max_items:
+            lines.append(f"…و {len(detail) - max_items} عنصر تاني")
+    if prog.get("reward"):
+        lines += ["", f"💰 المكافأة: {html.escape(prog['reward'])}"]
     return "\n".join(lines)
 
 
@@ -352,6 +396,7 @@ class Telegram:
         self.token = token
         self.session = session
         self.dry_run = dry_run
+        self.direct = DirectFetcher(session)
         self.sent: list[tuple[str, str]] = []
 
     def _call(self, method: str, payload: dict, timeout: int = 30) -> dict:
@@ -448,6 +493,7 @@ class Watcher:
         self.discord_webhook = discord_webhook
         self.session = session
         self.dry_run = dry_run
+        self.direct = DirectFetcher(session)
 
     def notify_event(self, event: dict) -> None:
         text = format_event(event)
@@ -460,20 +506,71 @@ class Watcher:
         if self.telegram and self.owner_id:
             self.telegram.send(self.owner_id, text)
 
+    def _direct_check(self, name: str, pcfg: dict, old: dict,
+                      stats: dict) -> dict:
+        """Directory from the platform API + rotating scope refresh."""
+        new = self.direct.directory(name)
+        # Carry known scope forward; directory data alone has none.
+        for url, prog in new.items():
+            prev = old.get(url)
+            if prev:
+                prog["in_scope"] = prev.get("in_scope") or []
+                prog["out_scope"] = prev.get("out_scope") or []
+                prog["scope_known"] = bool(prev.get("scope_known", True))
+                prog["scope_checked_at"] = prev.get("scope_checked_at") or ""
+                if not prog.get("updated_at"):
+                    prog["updated_at"] = prev.get("updated_at") or ""
+        # Refresh scope: new programs first, then oldest-checked.
+        batch = int(pcfg.get("scope_batch") or SCOPE_BATCH.get(name, 40))
+        queue = sorted(
+            new.values(),
+            key=lambda p: (p["url"] in old, p.get("scope_checked_at") or ""))
+        queue = [p for p in queue if p["url"] not in old][:batch] + \
+            [p for p in queue if p["url"] in old][:max(0, batch)]
+        seen, todo = set(), []
+        for prog in queue:
+            if prog["url"] not in seen:
+                seen.add(prog["url"])
+                todo.append(prog)
+        todo = todo[:batch] if old else todo[:batch]
+
+        def refresh(prog):
+            in_scope, out_scope, updated = self.direct.scope(name, prog)
+            prog["in_scope"], prog["out_scope"] = in_scope, out_scope
+            prog["scope_known"] = True
+            prog["scope_checked_at"] = now_iso()
+            if updated and updated > (prog.get("updated_at") or ""):
+                prog["updated_at"] = updated
+
+        failures = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {pool.submit(refresh, prog): prog for prog in todo}
+            for future in futures:
+                try:
+                    future.result()
+                except Exception:
+                    failures += 1  # keep previous scope; retry next cycle
+        if failures:
+            stats.setdefault("scope_failures", {})[name] = failures
+        return new
+
     def check_once(self) -> dict:
         stats = {"at": now_iso(), "platforms": {}, "events": 0, "errors": {}}
         for name, pcfg in self.cfg.items():
             parser = PARSERS.get(name)
             if parser is None:
                 continue
+            old = self.state.data["platforms"].get(name) or {}
             try:
-                resp = self.session.get(pcfg["url"], timeout=60)
-                resp.raise_for_status()
-                new = parser(resp.json())
+                if pcfg.get("source", "direct") == "feed":
+                    resp = self.session.get(pcfg["url"], timeout=60)
+                    resp.raise_for_status()
+                    new = parser(resp.json())
+                else:
+                    new = self._direct_check(name, pcfg, old, stats)
             except Exception as exc:  # one platform failing must not stop the rest
                 stats["errors"][name] = f"{type(exc).__name__}: {exc}"[:300]
                 continue
-            old = self.state.data["platforms"].get(name) or {}
             # Sanity guard: a feed that suddenly loses most programs is a
             # broken feed, not hundreds of removals. Keep the old state.
             if len(old) > 20 and len(new) < len(old) * 0.5:
@@ -481,6 +578,8 @@ class Watcher:
                     f"suspicious drop {len(old)} -> {len(new)}; keeping previous state")
                 continue
             events = diff_platform(name, old, new, pcfg)
+            for event in events:
+                event["at"] = stats["at"]
             for event in events:
                 try:
                     self.notify_event(event)

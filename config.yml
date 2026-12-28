@@ -6,6 +6,7 @@
 
 platforms:
 - name: bugcrowd
+  source: direct
   url: https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/bugcrowd_data.json
   monitor:
     rdp: true
@@ -20,8 +21,10 @@ platforms:
     new_out_of_scope: true
     removed_out_of_scope: true
     new_type: true
+    program_changed: true
     new_bounty_table: true
 - name: hackerone
+  source: direct
   url: https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/hackerone_data.json
   monitor:
     rdp: true
@@ -38,7 +41,9 @@ platforms:
     removed_scope: true
     changed_scope: true
     new_type: true
+    program_changed: true
 - name: intigriti
+  source: direct
   url: https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/intigriti_data.json
   monitor:
     rdp: true
@@ -52,8 +57,10 @@ platforms:
     removed_scope: true
     changed_scope: true
     new_type: true
+    program_changed: true
     new_bounty_table: true
 - name: yeswehack
+  source: direct
   url: https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/yeswehack_data.json
   monitor:
     rdp: true
@@ -66,4 +73,5 @@ platforms:
     new_inscope: true
     removed_inscope: true
     new_type: true
+    program_changed: true
     new_bounty_table: true

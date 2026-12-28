@@ -6,10 +6,17 @@ scope added/removed, out-of-scope changes, program type and bounty table
 changes. Based on [Alikhalkhali/programs-watcher](https://github.com/Alikhalkhali/programs-watcher)
 (MIT), rewritten to run without a database.
 
-Data comes from [arkadiyt/bounty-targets-data](https://github.com/arkadiyt/bounty-targets-data),
-refreshed about every 30 minutes. The original upstream feed
-(Osb0rn3/bugbounty-targets) stopped updating in April 2025, so do not
-switch back to it: the watcher would run fine and report nothing.
+Data comes directly from the platforms' own public APIs (`direct.py`):
+YesWeHack `api.yeswehack.com`, Bugcrowd `engagements.json` + brief
+changelogs, Intigriti's public programs API, and HackerOne's public
+GraphQL directory. Directory data refreshes fully every check, so new
+programs and platform `updated_at` bumps are caught immediately; full
+scope lists refresh in rotating batches (oldest first, new programs
+always included). Set `source: feed` per platform in `config.yml` to
+use the [arkadiyt/bounty-targets-data](https://github.com/arkadiyt/bounty-targets-data)
+JSON instead (refreshed about every 30 minutes). The original upstream
+feed (Osb0rn3/bugbounty-targets) stopped updating in April 2025, so do
+not switch back to it: the watcher would run fine and report nothing.
 
 ## How it behaves
 
