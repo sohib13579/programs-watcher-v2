@@ -671,7 +671,7 @@ class Watcher:
         if not stats:
             return "👀 Programs Watcher لسه ما عملش أول فحص."
         lines = ["👀 <b>Programs Watcher</b>",
-                 f"آخر فحص: {html.escape(str(stats.get('at', '-')))} UTC",
+                 f"آخر فحص: {_cairo(str(stats.get('at', '')))} Cairo",
                  f"عدد الفحوصات: {stats.get('checks_total', 0)} · "
                  f"إشعارات اتبعتت: {stats.get('events_total', 0)}"]
         for name, info in (stats.get("platforms") or {}).items():
