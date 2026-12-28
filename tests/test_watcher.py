@@ -1,0 +1,143 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import watcher as w
+
+CFG = {"monitor": {"rdp": True, "vdp": True, "specific_programs": [],
+                   "excluded_programs": []},
+       "notifications": {}}
+
+
+def prog(name="Acme", url="https://hackerone.com/acme?type=team", **kw):
+    base = {"name": name, "url": url, "type": "rdp", "reward": "",
+            "in_scope": ["*.acme.com"], "out_scope": []}
+    base.update(kw)
+    return base
+
+
+def test_parsers():
+    h1 = w.parse_hackerone([{"attributes": {"name": "Acme", "handle": "acme",
+                                            "offers_bounties": True},
+                             "relationships": {"structured_scopes": {"data": [
+                                 {"attributes": {"asset_identifier": "*.acme.com",
+                                                 "eligible_for_submission": True}},
+                                 {"attributes": {"asset_identifier": "old.acme.com",
+                                                 "eligible_for_submission": False}}]}}}])
+    p = list(h1.values())[0]
+    assert p["type"] == "rdp" and p["in_scope"] == ["*.acme.com"]
+    assert p["out_scope"] == ["old.acme.com"]
+
+    bc = w.parse_bugcrowd([{"name": "Beta", "briefUrl": "/beta",
+                            "rewardSummary": {"minReward": 100, "maxReward": 500},
+                            "target_groups": [{"in_scope": True,
+                                               "targets": [{"name": "beta.com"}]}]}])
+    assert list(bc.values())[0]["reward"] == "100 - 500"
+
+    ig = w.parse_intigriti([{"name": "Gamma", "webLinks": {"detail": "programs/g/g"},
+                             "domains": [{"endpoint": "gamma.com"}],
+                             "minBounty": {"value": 50, "currency": "EUR"},
+                             "maxBounty": {"value": 1000, "currency": "EUR"}}])
+    assert list(ig.values())[0]["type"] == "rdp"
+
+    yw = w.parse_yeswehack([{"title": "Delta", "slug": "delta", "bounty": False,
+                             "scopes": [{"scope": "delta.com"}]}])
+    assert list(yw.values())[0]["type"] == "vdp"
+
+
+def test_baseline_is_silent():
+    assert w.diff_platform("hackerone", {}, {prog()["url"]: prog()}, CFG) == []
+
+
+def test_diff_events():
+    old = {prog()["url"]: prog(), "https://x/old": prog("Old", "https://x/old")}
+    new = {prog()["url"]: prog(in_scope=["*.acme.com", "api.acme.com"],
+                                reward="100 - 900"),
+           "https://x/new": prog("New", "https://x/new")}
+    kinds = {e["kind"] for e in w.diff_platform("hackerone", old, new, CFG)}
+    assert kinds == {"scope_added", "reward_changed", "new_program", "removed_program"}
+
+
+def test_excluded_and_type_filter():
+    cfg = {"monitor": {"rdp": False, "vdp": True, "specific_programs": [],
+                       "excluded_programs": []}, "notifications": {}}
+    old = {prog()["url"]: prog()}
+    new = {prog()["url"]: prog(in_scope=["*.acme.com", "api.acme.com"])}
+    assert w.diff_platform("hackerone", old, new, cfg) == []
+
+
+def test_format_escapes_html():
+    event = {"kind": "new_program", "platform": "hackerone",
+             "program": prog(name="<script>x</script>"), "detail": []}
+    text = w.format_event(event)
+    assert "<script>" not in text and "&lt;script&gt;" in text
+
+
+class FakeTelegram(w.Telegram):
+    def __init__(self, updates):
+        super().__init__("token", session=None, dry_run=True)
+        self._updates = updates
+
+    def get_updates(self, offset, timeout=0):
+        return [u for u in self._updates if u["update_id"] >= offset]
+
+
+def make_watcher(tmp_path, updates):
+    state = w.State(tmp_path / "state.json")
+    tg = FakeTelegram(updates)
+    return w.Watcher({"platforms": []}, state, tg, owner_id="111",
+                     channel_id="-100999", discord_webhook="",
+                     session=None, dry_run=True), tg
+
+
+def msg(uid, sender, text, chat_type="private"):
+    return {"update_id": uid, "message": {"from": {"id": sender},
+                                          "chat": {"id": sender, "type": chat_type},
+                                          "text": text}}
+
+
+def test_only_owner_gets_replies(tmp_path):
+    watcher, tg = make_watcher(tmp_path, [
+        msg(1, 222, "/start"),          # stranger: silence
+        msg(2, 111, "/start"),          # owner
+        msg(3, 111, "/status", chat_type="channel"),  # not private: silence
+        msg(4, 333, "/check"),          # stranger cannot trigger
+    ])
+    assert watcher.handle_updates() is False
+    assert len(tg.sent) == 1 and tg.sent[0][0] == "111"
+    assert watcher.state.data["update_offset"] == 5
+
+
+def test_owner_check_command(tmp_path):
+    watcher, tg = make_watcher(tmp_path, [msg(1, 111, "/check")])
+    assert watcher.handle_updates() is True
+
+
+def test_sanity_guard_keeps_state(tmp_path, monkeypatch):
+    state = w.State(tmp_path / "state.json")
+    state.data["platforms"]["hackerone"] = {
+        f"https://hackerone.com/p{i}?type=team": prog(f"P{i}", f"https://hackerone.com/p{i}?type=team")
+        for i in range(100)}
+    cfg = {"platforms": [{"name": "hackerone", "url": "https://example.invalid/x.json",
+                          **CFG}]}
+    watcher = w.Watcher(cfg, state, None, "111", "", "", session=None, dry_run=True)
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"attributes": {"name": "Only", "handle": "only",
+                                    "offers_bounties": True},
+                     "relationships": {"structured_scopes": {"data": []}}}]
+
+    class Session:
+        def get(self, url, timeout=0):
+            return Resp()
+
+    watcher.session = Session()
+    stats = watcher.check_once()
+    assert "suspicious drop" in stats["errors"]["hackerone"]
+    assert len(state.data["platforms"]["hackerone"]) == 100
+    assert stats["events"] == 0

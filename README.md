@@ -1,0 +1,71 @@
+# Programs Watcher
+
+Monitors bug bounty programs on **HackerOne, Bugcrowd, Intigriti and
+YesWeHack** and posts changes to a Telegram channel: new/removed programs,
+scope added/removed, out-of-scope changes, program type and bounty table
+changes. Based on [Alikhalkhali/programs-watcher](https://github.com/Alikhalkhali/programs-watcher)
+(MIT), rewritten to run without a database.
+
+## How it behaves
+
+- Checks every 5 minutes (`CHECK_INTERVAL_SECONDS=300`).
+- The first check only builds a baseline — it does not spam the channel
+  with every existing program.
+- If a data feed suddenly loses more than half its programs, that check is
+  rejected as a broken feed instead of announcing hundreds of removals.
+- One platform failing does not stop the others; the owner gets one alert
+  when the error set changes, not one every cycle.
+- Bot commands are owner-only and private-chat only. Anyone else who
+  messages the bot gets no reply at all:
+  - `/start` — help
+  - `/status` — last check, program counts, health
+  - `/check` — run a check immediately
+- Notifications go to the Telegram channel; Discord webhook is optional.
+
+## Configuration
+
+Platforms, monitored types (RDP/VDP), specific/excluded programs and
+notification switches live in `config.yml`. Secrets are environment
+variables only — never commit them:
+
+| Variable | Meaning |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
+| `TELEGRAM_OWNER_ID` | Your numeric Telegram user id (only you get command replies) |
+| `TELEGRAM_CHANNEL_ID` | Channel id (`@name` or `-100...`); the bot must be a channel admin |
+| `DISCORD_WEBHOOK_URL` | Optional extra notification target |
+| `CHECK_INTERVAL_SECONDS` | Default `300` |
+| `STATE_PATH` | Default `data/state.json` |
+
+## Run it
+
+Docker (recommended for a small server / VPS / home machine):
+
+```bash
+cp .env.example .env   # fill in the values
+docker compose up -d
+```
+
+Or directly:
+
+```bash
+pip install -r requirements.txt
+TELEGRAM_BOT_TOKEN=... TELEGRAM_OWNER_ID=... TELEGRAM_CHANNEL_ID=... python watcher.py
+python watcher.py --once        # single check, for cron-style hosting
+python watcher.py --once --dry-run   # fetch + diff, print instead of sending
+```
+
+State is a single JSON file (`data/state.json`, ~1.2 MB). Keep it on a
+persistent volume; losing it only means the next check re-baselines
+silently.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest tests -q
+```
+
+## License
+
+MIT. Original project by Ali Khalkhali; see `LICENSE`.
