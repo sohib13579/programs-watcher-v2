@@ -6,6 +6,11 @@ scope added/removed, out-of-scope changes, program type and bounty table
 changes. Based on [Alikhalkhali/programs-watcher](https://github.com/Alikhalkhali/programs-watcher)
 (MIT), rewritten to run without a database.
 
+Data comes from [arkadiyt/bounty-targets-data](https://github.com/arkadiyt/bounty-targets-data),
+refreshed about every 30 minutes. The original upstream feed
+(Osb0rn3/bugbounty-targets) stopped updating in April 2025, so do not
+switch back to it: the watcher would run fine and report nothing.
+
 ## How it behaves
 
 - Checks every 5 minutes (`CHECK_INTERVAL_SECONDS=300`).

@@ -155,3 +155,28 @@ def test_health_endpoint():
         assert "checks_total" in data
     finally:
         server.shutdown()
+
+
+def test_parsers_arkadiyt_schema():
+    h1 = w.parse_hackerone([{"handle": "acme", "name": "Acme",
+                             "offers_bounties": True,
+                             "targets": {"in_scope": [{"asset_identifier": "*.acme.com"}],
+                                         "out_of_scope": [{"asset_identifier": "old.acme.com"}]}}])
+    p = list(h1.values())[0]
+    assert p["in_scope"] == ["*.acme.com"] and p["out_scope"] == ["old.acme.com"]
+    bc = w.parse_bugcrowd([{"name": "Beta", "url": "https://bugcrowd.com/engagements/beta",
+                            "max_payout": 500,
+                            "targets": {"in_scope": [{"target": "beta.com"}],
+                                        "out_of_scope": []}}])
+    assert list(bc.values())[0]["reward"] == "up to 500"
+    ig = w.parse_intigriti([{"name": "Gamma", "url": "https://www.intigriti.com/programs/g/g/detail",
+                             "min_bounty": {"value": 50, "currency": "EUR"},
+                             "max_bounty": {"value": 1000, "currency": "EUR"},
+                             "targets": {"in_scope": [{"endpoint": "gamma.com"}],
+                                         "out_of_scope": [{"endpoint": "old.gamma.com"}]}}])
+    assert list(ig.values())[0]["out_scope"] == ["old.gamma.com"]
+    yw = w.parse_yeswehack([{"id": "delta", "name": "Delta", "min_bounty": 50,
+                             "max_bounty": 5000,
+                             "targets": {"in_scope": [{"target": "delta.com"}],
+                                         "out_of_scope": []}}])
+    assert list(yw.values())[0]["type"] == "rdp"

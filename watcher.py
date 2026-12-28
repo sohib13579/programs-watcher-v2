@@ -100,6 +100,23 @@ def _clean(items) -> list[str]:
 
 
 def parse_hackerone(raw: list) -> dict[str, dict]:
+    # arkadiyt/bounty-targets-data schema (flat, targets.in_scope)
+    if raw and "targets" in raw[0]:
+        out = {}
+        for prog in raw:
+            handle = prog.get("handle")
+            if not handle:
+                continue
+            url = f"https://hackerone.com/{handle}?type=team"
+            targets = prog.get("targets") or {}
+            out[url] = {
+                "name": prog.get("name") or handle, "url": url,
+                "type": "rdp" if prog.get("offers_bounties") else "vdp",
+                "reward": "",
+                "in_scope": _clean([x.get("asset_identifier") for x in targets.get("in_scope") or []]),
+                "out_scope": _clean([x.get("asset_identifier") for x in targets.get("out_of_scope") or []]),
+            }
+        return out
     out = {}
     for p in raw:
         a = p.get("attributes") or {}
@@ -124,6 +141,22 @@ def parse_hackerone(raw: list) -> dict[str, dict]:
 
 
 def parse_bugcrowd(raw: list) -> dict[str, dict]:
+    if raw and "targets" in raw[0]:
+        out = {}
+        for prog in raw:
+            url = prog.get("url")
+            if not url:
+                continue
+            targets = prog.get("targets") or {}
+            max_payout = prog.get("max_payout") or 0
+            out[url] = {
+                "name": prog.get("name") or url, "url": url,
+                "type": "rdp" if max_payout else "vdp",
+                "reward": f"up to {max_payout}" if max_payout else "",
+                "in_scope": _clean([x.get("target") or x.get("name") for x in targets.get("in_scope") or []]),
+                "out_scope": _clean([x.get("target") or x.get("name") for x in targets.get("out_of_scope") or []]),
+            }
+        return out
     out = {}
     for p in raw:
         if not p.get("briefUrl"):
@@ -146,6 +179,26 @@ def parse_bugcrowd(raw: list) -> dict[str, dict]:
 
 
 def parse_intigriti(raw: list) -> dict[str, dict]:
+    if raw and "targets" in raw[0]:
+        out = {}
+        for prog in raw:
+            url = prog.get("url")
+            if not url:
+                continue
+            targets = prog.get("targets") or {}
+            max_b = (prog.get("max_bounty") or {}).get("value") or 0
+            min_b = prog.get("min_bounty") or {}
+            reward = ""
+            if max_b:
+                reward = (f"{min_b.get('value', '')} {min_b.get('currency', '')} - "
+                          f"{max_b} {(prog.get('max_bounty') or {}).get('currency', '')}").strip()
+            out[url] = {
+                "name": prog.get("name") or url, "url": url,
+                "type": "rdp" if max_b else "vdp", "reward": reward,
+                "in_scope": _clean([x.get("endpoint") for x in targets.get("in_scope") or []]),
+                "out_scope": _clean([x.get("endpoint") for x in targets.get("out_of_scope") or []]),
+            }
+        return out
     out = {}
     for p in raw:
         detail = (p.get("webLinks") or {}).get("detail")
@@ -168,6 +221,23 @@ def parse_intigriti(raw: list) -> dict[str, dict]:
 
 
 def parse_yeswehack(raw: list) -> dict[str, dict]:
+    if raw and "targets" in raw[0]:
+        out = {}
+        for prog in raw:
+            slug = prog.get("id")
+            if not slug:
+                continue
+            url = f"https://yeswehack.com/programs/{slug}"
+            targets = prog.get("targets") or {}
+            max_b = prog.get("max_bounty") or 0
+            out[url] = {
+                "name": prog.get("name") or url, "url": url,
+                "type": "rdp" if max_b else "vdp",
+                "reward": f"{prog.get('min_bounty', '')} - {max_b}".strip(" -") if max_b else "",
+                "in_scope": _clean([x.get("target") for x in targets.get("in_scope") or []]),
+                "out_scope": _clean([x.get("target") for x in targets.get("out_of_scope") or []]),
+            }
+        return out
     out = {}
     for p in raw:
         if not p.get("slug"):
