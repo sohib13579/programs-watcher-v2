@@ -59,6 +59,19 @@ State is a single JSON file (`data/state.json`, ~1.2 MB). Keep it on a
 persistent volume; losing it only means the next check re-baselines
 silently.
 
+## Free hosting notes
+
+- **Northflank Sandbox** (recommended free option): always-on service,
+  deploy this repo's Dockerfile, smallest compute plan is enough, attach a
+  small persistent volume mounted at `/app/data`, and set the environment
+  variables above as secrets. A payment method is required for
+  verification even on the free plan.
+- **Oracle Cloud Always Free**: a real VM; run the Docker Compose setup.
+  Signup needs a card and free capacity can be unavailable in some regions.
+- Do not run the 5-minute watcher on GitHub Actions: using Actions as a
+  general-purpose/serverless service violates GitHub's terms and can get
+  the repository disabled.
+
 ## Tests
 
 ```bash
