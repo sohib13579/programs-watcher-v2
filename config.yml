@@ -4,6 +4,9 @@
 #   DISCORD_WEBHOOK_URL (optional)
 # Never put secrets in this file.
 
+# Send the owner a short proof-of-life summary after every check.
+heartbeat_owner: true
+
 platforms:
 - name: bugcrowd
   source: direct

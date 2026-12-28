@@ -87,8 +87,8 @@ class DirectFetcher:
         while True:
             data = self._get_json(
                 "https://bugcrowd.com/engagements.json",
-                params={"category": "bug_bounty", "sort_by": "promoted",
-                        "sort_direction": "desc", "page": page})
+                params={"category": "bug_bounty", "sort_by": "name",
+                        "sort_direction": "asc", "page": page})
             engagements = data.get("engagements") or []
             for p in engagements:
                 brief = p.get("briefUrl") or ""

@@ -243,3 +243,27 @@ def test_redacted_scope_collapses():
     assert lines[0].count("a.com") == 1
     assert "2 عنصر سكوب مخفي" in lines[1]
     assert "█" not in "".join(lines)
+
+
+def test_removal_needs_two_consecutive_misses(tmp_path):
+    cfg = {"platforms": [{"name": "bugcrowd", **CFG}]}
+    state = w.State(tmp_path / "state.json")
+    prog_a = {"name": "A", "url": "https://bugcrowd.com/engagements/a",
+              "type": "rdp", "reward": "", "in_scope": [], "out_scope": [],
+              "scope_known": True, "scope_checked_at": "x"}
+    state.data["platforms"]["bugcrowd"] = {prog_a["url"]: dict(prog_a)}
+    watcher = w.Watcher(cfg, state, None, "111", "", "", session=None,
+                        dry_run=True)
+
+    class FakeDirect:
+        def directory(self, name):
+            return {}
+
+        def scope(self, name, prog):
+            return [], [], ""
+
+    watcher.direct = FakeDirect()
+    stats = watcher.check_once()
+    assert stats["events"] == 0  # first miss: flap guard holds it
+    stats = watcher.check_once()
+    assert stats["events"] == 1  # second miss: really removed

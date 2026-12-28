@@ -434,7 +434,6 @@ class Telegram:
         self.token = token
         self.session = session
         self.dry_run = dry_run
-        self.direct = DirectFetcher(session)
         self.sent: list[tuple[str, str]] = []
 
     def _call(self, method: str, payload: dict, timeout: int = 30) -> dict:
@@ -537,6 +536,7 @@ class Watcher:
         self.session = session
         self.dry_run = dry_run
         self.direct = DirectFetcher(session)
+        self.cfg_heartbeat = bool(cfg.get("heartbeat_owner"))
 
     def notify_event(self, event: dict) -> None:
         self.notify_events([event])
@@ -564,6 +564,17 @@ class Watcher:
                       stats: dict) -> dict:
         """Directory from the platform API + rotating scope refresh."""
         new = self.direct.directory(name)
+        # Flap guard: directory pagination can drop a program for one
+        # check (Bugcrowd promoted sort did this to SaaSJet). A removal
+        # is only reported after two consecutive misses.
+        for url, prev in old.items():
+            if url not in new and not prev.get("missing_count"):
+                ghost = dict(prev)
+                ghost["missing_count"] = 1
+                new[url] = ghost
+        for prog in new.values():
+            if not prog.get("missing_count"):
+                prog.pop("missing_count", None)
         # Carry known scope forward; directory data alone has none.
         for url, prog in new.items():
             prev = old.get(url)
@@ -579,6 +590,7 @@ class Watcher:
         queue = sorted(
             new.values(),
             key=lambda p: (p["url"] in old, p.get("scope_checked_at") or ""))
+        queue = [p for p in queue if not p.get("missing_count")]
         queue = [p for p in queue if p["url"] not in old][:batch] + \
             [p for p in queue if p["url"] in old][:max(0, batch)]
         seen, todo = set(), []
@@ -657,6 +669,11 @@ class Watcher:
         stats["events_total"] = int(prev.get("events_total") or 0) + stats["events"]
         self.state.data["stats"] = stats
         self.state.save()
+        if self.cfg_heartbeat:
+            try:
+                self.notify_owner(self.heartbeat_text(stats))
+            except Exception:
+                pass
         HEALTH.update({
             "status": "ok" if not stats["errors"] else "degraded",
             "last_check": stats["at"],
@@ -665,6 +682,20 @@ class Watcher:
             "errors": sorted(stats["errors"]),
         })
         return stats
+
+    def heartbeat_text(self, stats: dict) -> str:
+        lines = [f"💓 Programs Watcher شغال · {_cairo(stats['at'])} Cairo",
+                 f"فحص #{stats.get('checks_total', 0)} · "
+                 f"تغييرات الفحص ده: {stats.get('events', 0)} · "
+                 f"إجمالي الإشعارات: {stats.get('events_total', 0)}"]
+        for name, info in (stats.get("platforms") or {}).items():
+            icon = PLATFORM_ICONS.get(name, "👀")
+            label = PLATFORM_LABELS.get(name, name)
+            lines.append(f"{icon} {label}: {info.get('programs', 0)} برنامج"
+                         + (f" · {info['events']} تغيير" if info.get("events") else ""))
+        if stats.get("errors"):
+            lines.append("⚠️ أخطاء: " + ", ".join(stats["errors"]))
+        return "\n".join(lines)
 
     def status_text(self) -> str:
         stats = self.state.data.get("stats") or {}
