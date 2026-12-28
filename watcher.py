@@ -390,6 +390,37 @@ def format_event(event: dict, max_items: int = 20) -> str:
     return "\n".join(lines)
 
 
+
+def format_program_events(events: list[dict], max_items: int = 20) -> str:
+    """One message per program: every change kind as its own section."""
+    first = events[0]
+    prog = first["program"]
+    label = PLATFORM_LABELS.get(first["platform"], first["platform"])
+    icon = PLATFORM_ICONS.get(first["platform"], "👀")
+    kind_label = "مدفوع (RDP)" if prog["type"] == "rdp" else "VDP"
+    titles = " · ".join(EVENT_TITLES[e["kind"]] for e in events)
+    lines = [f"{icon} {html.escape(label)} · {titles}",
+             f"📌 <b>{html.escape(prog['name'])}</b> · {kind_label}"]
+    when = prog.get("updated_at") or first.get("at") or ""
+    if when:
+        lines.append(f"🕒 {_cairo(when)} Cairo")
+    for event in events:
+        detail = event.get("detail") or []
+        if event["kind"] == "new_program" and prog["in_scope"]:
+            detail = prog["in_scope"]
+            lines += ["", "🎯 السكوب:"]
+        elif detail and event["kind"] != "program_changed":
+            lines += ["", EVENT_TITLES[event["kind"]] + ":"]
+        if event["kind"] != "program_changed":
+            for item in detail[:max_items]:
+                lines.append(f"• <code>{html.escape(str(item))}</code>")
+            if len(detail) > max_items:
+                lines.append(f"…و {len(detail) - max_items} عنصر تاني")
+    if prog.get("reward"):
+        lines += ["", f"💰 المكافأة: {html.escape(prog['reward'])}"]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- telegram
 class Telegram:
     def __init__(self, token: str, session: requests.Session, dry_run: bool = False):
@@ -413,18 +444,23 @@ class Telegram:
             return resp.json()
         raise RuntimeError(f"telegram {method}: rate limited")
 
-    def send(self, chat_id: str, text: str) -> None:
+    def send(self, chat_id: str, text: str, button_url: str = "") -> None:
         if not chat_id:
             return
-        for chunk in _chunks(text, 3900):
+        chunks = _chunks(text, 3900)
+        for i, chunk in enumerate(chunks):
             if self.dry_run:
                 self.sent.append((str(chat_id), chunk))
                 print(f"[dry-run] -> {chat_id}: {chunk[:200]}")
                 continue
-            self._call("sendMessage", {
+            payload = {
                 "chat_id": chat_id, "text": chunk, "parse_mode": "HTML",
                 "disable_web_page_preview": True,
-            })
+            }
+            if button_url and i == len(chunks) - 1:
+                payload["reply_markup"] = {"inline_keyboard": [[
+                    {"text": "🔗 Open program page", "url": button_url}]]}
+            self._call("sendMessage", payload)
 
     def get_updates(self, offset: int, timeout: int = 0) -> list[dict]:
         data = self._call("getUpdates", {
@@ -496,11 +532,22 @@ class Watcher:
         self.direct = DirectFetcher(session)
 
     def notify_event(self, event: dict) -> None:
-        text = format_event(event)
+        self.notify_events([event])
+
+    def notify_events(self, events: list[dict]) -> None:
+        """One message per program, with an Open program page button."""
+        grouped: dict[tuple, list[dict]] = {}
+        for event in events:
+            grouped.setdefault(
+                (event["platform"], event["program"]["url"]), []).append(event)
         target = self.channel_id or self.owner_id
-        if self.telegram and target:
-            self.telegram.send(target, text)
-        send_discord(self.session, self.discord_webhook, text, self.dry_run)
+        for group in grouped.values():
+            text = format_program_events(group)
+            if self.telegram and target:
+                self.telegram.send(target, text,
+                                   button_url=group[0]["program"]["url"])
+            send_discord(self.session, self.discord_webhook, text,
+                         self.dry_run)
 
     def notify_owner(self, text: str) -> None:
         if self.telegram and self.owner_id:
@@ -580,12 +627,10 @@ class Watcher:
             events = diff_platform(name, old, new, pcfg)
             for event in events:
                 event["at"] = stats["at"]
-            for event in events:
-                try:
-                    self.notify_event(event)
-                except Exception as exc:
-                    stats["errors"][f"notify:{name}"] = f"{type(exc).__name__}: {exc}"[:300]
-                    break
+            try:
+                self.notify_events(events)
+            except Exception as exc:
+                stats["errors"][f"notify:{name}"] = f"{type(exc).__name__}: {exc}"[:300]
             self.state.data["platforms"][name] = new
             stats["platforms"][name] = {"programs": len(new), "events": len(events),
                                         "baseline": not old}

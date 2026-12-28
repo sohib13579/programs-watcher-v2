@@ -208,3 +208,31 @@ def test_format_event_has_icon_and_cairo_date():
     assert text.startswith("🟠 YesWeHack")
     assert "2026-12-28 18:00 Cairo" in text
     assert "new.example.com" in text
+
+
+def test_grouped_message_and_button():
+    prog = {"name": "Acme", "url": "https://hackerone.com/acme?type=team",
+            "type": "rdp", "reward": "", "in_scope": ["a.com"],
+            "out_scope": [], "updated_at": ""}
+    events = [
+        {"kind": "scope_added", "platform": "hackerone", "program": prog,
+         "detail": ["new.acme.com"]},
+        {"kind": "out_scope_added", "platform": "hackerone", "program": prog,
+         "detail": ["old.acme.com"]},
+    ]
+    text = w.format_program_events(events)
+    assert text.count("Acme") == 1
+    assert "new.acme.com" in text and "old.acme.com" in text
+
+    calls = []
+
+    class FakeTelegram(w.Telegram):
+        def _call(self, method, payload, timeout=30):
+            calls.append((method, payload))
+            return {"ok": True}
+
+    tg = FakeTelegram(token="x", session=None)
+    tg.send("-100", text, button_url=prog["url"])
+    assert len(calls) == 1
+    button = calls[0][1]["reply_markup"]["inline_keyboard"][0][0]
+    assert button == {"text": "🔗 Open program page", "url": prog["url"]}
