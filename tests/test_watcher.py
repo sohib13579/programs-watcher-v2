@@ -293,3 +293,41 @@ def test_scope_drop_guard_keeps_previous(tmp_path):
     assert stats["events"] == 0
     kept = state.data["platforms"]["hackerone"][prog_a["url"]]
     assert len(kept["in_scope"]) == 10
+
+
+def test_permanent_scope_failure_goes_to_back_of_rotation(tmp_path):
+    # A program whose scope endpoint always fails must not eat a batch
+    # slot every check: after one failed attempt, the next check's
+    # single slot goes to the other program.
+    cfg = {"platforms": [{"name": "intigriti", "scope_batch": 1, **CFG}]}
+    state = w.State(tmp_path / "state.json")
+    base = {"type": "rdp", "reward": "", "in_scope": [], "out_scope": [],
+            "scope_known": False, "scope_checked_at": ""}
+    prog_a = dict(base, name="A", url="https://www.intigriti.com/a")
+    prog_b = dict(base, name="B", url="https://www.intigriti.com/b",
+                  scope_checked_at="2026-01-01T00:00:00+00:00")
+    state.data["platforms"]["intigriti"] = {
+        prog_a["url"]: dict(prog_a), prog_b["url"]: dict(prog_b)}
+    watcher = w.Watcher(cfg, state, None, "111", "", "", session=None,
+                        dry_run=True)
+    tried = []
+
+    class FakeDirect:
+        def directory(self, name):
+            return {prog_a["url"]: dict(prog_a),
+                    prog_b["url"]: dict(prog_b)}
+
+        def scope(self, name, prog):
+            tried.append(prog["name"])
+            if prog["name"] == "A":
+                raise RuntimeError("403 Forbidden")
+            return ["b.com"], [], ""
+
+    watcher.direct = FakeDirect()
+    watcher.check_once()
+    assert tried == ["A"]  # never-checked first, fails
+    watcher.check_once()
+    assert tried == ["A", "B"]  # A stamped, B gets the slot
+    kept = state.data["platforms"]["intigriti"][prog_a["url"]]
+    assert kept["scope_attempted_at"]  # attempt recorded, scope untouched
+    assert kept["in_scope"] == []

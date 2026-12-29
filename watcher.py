@@ -583,13 +583,20 @@ class Watcher:
                 prog["out_scope"] = prev.get("out_scope") or []
                 prog["scope_known"] = bool(prev.get("scope_known", True))
                 prog["scope_checked_at"] = prev.get("scope_checked_at") or ""
+                prog["scope_attempted_at"] = \
+                    prev.get("scope_attempted_at") or ""
                 if not prog.get("updated_at"):
                     prog["updated_at"] = prev.get("updated_at") or ""
         # Refresh scope: new programs first, then oldest-checked.
         batch = int(pcfg.get("scope_batch") or SCOPE_BATCH.get(name, 40))
+        # Sort by last attempt, not last success: a program whose scope
+        # endpoint permanently 403s (14 Intigriti VDPs) otherwise stays
+        # at the front forever and eats batch slots every check.
         queue = sorted(
             new.values(),
-            key=lambda p: (p["url"] in old, p.get("scope_checked_at") or ""))
+            key=lambda p: (p["url"] in old,
+                           max(p.get("scope_checked_at") or "",
+                               p.get("scope_attempted_at") or "")))
         queue = [p for p in queue if not p.get("missing_count")]
         queue = [p for p in queue if p["url"] not in old][:batch] + \
             [p for p in queue if p["url"] in old][:max(0, batch)]
@@ -622,7 +629,10 @@ class Watcher:
                 try:
                     future.result()
                 except Exception:
-                    failures += 1  # keep previous scope; retry next cycle
+                    failures += 1  # keep previous scope
+                    # Stamp the attempt so this program goes to the back
+                    # of the rotation instead of blocking the batch.
+                    futures[future]["scope_attempted_at"] = now_iso()
         if failures:
             stats.setdefault("scope_failures", {})[name] = failures
         return new
